@@ -1,0 +1,76 @@
+```mermaid
+sequenceDiagram
+    participant User
+    participant PGParser as PostgreSQL Parser
+    participant Planner as Query Planner
+    participant Executor as Executor
+    participant HNSW as HNSW Index Scan
+    participant Storage as Storage/Heap
+
+    User->>PGParser: SELECT * FROM items<br/>ORDER BY embedding <-> '[...]'<br/>LIMIT 5
+
+    PGParser->>Planner: Parse SQL, build parse tree
+
+    Note over Planner: Check for indexes supporting vector_l2_ops
+
+    Planner->>Planner: Find HNSW index
+    Planner->>Planner: Estimate cost:<br/>Index scan vs. seq scan
+    Planner->>Planner: Choose HNSW index scan
+
+    Planner->>Executor: Execution plan:<br/>Index Scan using hnsw_idx
+
+    Executor->>HNSW: hnswbeginscan()<br/>Initialize scan state
+
+    HNSW->>HNSW: Read hnsw.ef_search GUC (40)
+    HNSW->>HNSW: Parse query vector '[...]'
+
+    Executor->>HNSW: hnswgettuple()<br/>Get first result
+
+    HNSW->>Storage: Read meta page
+    Storage-->>HNSW: Entry point (level 5)
+
+    Note over HNSW: Search layers 5 → 1<br/>(greedy search, ef=1 per layer)
+
+    loop For each layer 5, 4, 3, 2, 1
+        HNSW->>Storage: Read neighbor pages
+        Storage-->>HNSW: Neighbor elements
+        HNSW->>HNSW: Compute distances<br/>(SIMD-optimized)
+        HNSW->>HNSW: Find closest neighbor
+    end
+
+    Note over HNSW: Search layer 0<br/>(ef_search=40 candidates)
+
+    HNSW->>Storage: Read neighbor pages at layer 0
+    Storage-->>HNSW: Elements
+
+    loop Until 40 candidates or no closer neighbors
+        HNSW->>HNSW: Compute distances
+        HNSW->>HNSW: Expand to closest unexplored
+        HNSW->>Storage: Read more neighbors
+        Storage-->>HNSW: More elements
+    end
+
+    HNSW->>HNSW: Sort 40 candidates by distance
+    HNSW->>HNSW: Select closest candidate
+
+    HNSW->>Storage: Fetch heap tuple (all columns)
+    Storage-->>HNSW: Tuple data
+
+    HNSW->>Executor: MVCC check:<br/>Is tuple visible in transaction?
+
+    alt Tuple visible
+        Executor-->>User: Return first result
+    else Tuple not visible (deleted/updated)
+        Executor->>HNSW: hnswgettuple()<br/>Get next result
+    end
+
+    loop For results 2-5
+        Executor->>HNSW: hnswgettuple()
+        HNSW->>Storage: Fetch heap tuple
+        Storage-->>HNSW: Tuple
+        Executor-->>User: Return result
+    end
+
+    Executor->>HNSW: hnswendscan()<br/>Cleanup scan state
+
+    Note over User: Query complete!<br/>5 nearest neighbors returned<br/>~500-1000 vectors checked<br/>(not all 1M!)

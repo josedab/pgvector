@@ -1,0 +1,78 @@
+```mermaid
+graph TB
+    subgraph "Application Layer"
+        APP[Application Code]
+        SQL[SQL Queries]
+    end
+
+    subgraph "pgvector Extension - SQL Interface Layer"
+        TYPES[Vector Types<br/>vector, halfvec,<br/>sparsevec, bit]
+        OPS[Operators<br/><->, <#>, <=>,<br/><+>, <~>, <%>]
+        FUNCS[Functions<br/>l2_distance, avg,<br/>l2_normalize, etc.]
+        AGGS[Aggregates<br/>avg, sum]
+    end
+
+    subgraph "pgvector Extension - Index Layer"
+        HNSW[HNSW Index AM<br/>Hierarchical Graph<br/>O log N search<br/>95-99% recall]
+        IVF[IVFFlat Index AM<br/>K-means Clustering<br/>O N/lists × probes <br/>70-95% recall]
+    end
+
+    subgraph "pgvector Extension - Core Implementation"
+        VCORE[Vector Type Implementation<br/>src/vector.c 1,321 lines]
+        HCORE[Halfvec Implementation<br/>src/halfvec.c 862 lines]
+        SCORE[Sparsevec Implementation<br/>src/sparsevec.c 822 lines]
+        BCORE[Bitvec Implementation<br/>src/bitvec.c 608 lines]
+
+        DIST[Distance Functions<br/>SIMD-optimized<br/>Target clones for<br/>CPU dispatching]
+
+        HNSWIMPL[HNSW Implementation<br/>6 files, ~4,700 lines<br/>Graph build/search/vacuum]
+        IVFIMPL[IVFFlat Implementation<br/>7 files, ~3,400 lines<br/>K-means/scan/vacuum]
+    end
+
+    subgraph "PostgreSQL Core"
+        EXTAPI[Extension API<br/>_PG_init, CREATE EXTENSION]
+        INDEXAPI[Index Access Method API<br/>build, insert, scan, vacuum]
+        WAL[WAL Write-Ahead Log<br/>Crash recovery, replication]
+        MVCC[MVCC<br/>Transaction isolation]
+        PARALLEL[Parallel Query Framework<br/>Shared memory, workers]
+        STORAGE[Storage Layer<br/>TOAST, heap, pages]
+    end
+
+    APP --> SQL
+    SQL --> TYPES
+    SQL --> OPS
+    SQL --> FUNCS
+    SQL --> AGGS
+
+    OPS --> HNSW
+    OPS --> IVF
+    OPS --> VCORE
+
+    HNSW --> HNSWIMPL
+    IVF --> IVFIMPL
+
+    VCORE --> DIST
+    HCORE --> DIST
+    SCORE --> DIST
+    BCORE --> DIST
+
+    HNSWIMPL --> DIST
+    IVFIMPL --> DIST
+
+    TYPES --> EXTAPI
+    HNSW --> INDEXAPI
+    IVF --> INDEXAPI
+
+    HNSWIMPL --> WAL
+    IVFIMPL --> WAL
+    HNSWIMPL --> PARALLEL
+    IVFIMPL --> PARALLEL
+
+    INDEXAPI --> STORAGE
+    EXTAPI --> STORAGE
+    WAL --> STORAGE
+
+    style HNSW fill:#e1f5ff
+    style IVF fill:#fff4e6
+    style DIST fill:#e8f5e9
+    style WAL fill:#fff3e0

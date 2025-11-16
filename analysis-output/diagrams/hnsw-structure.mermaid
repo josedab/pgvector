@@ -1,0 +1,67 @@
+```mermaid
+graph TB
+    subgraph "Layer 3 (Top) - Sparse, ~0.4% of nodes"
+        E3[Entry Point<br/>Element 1<br/>Level 3]
+        E3 -.->|M=2 connections| N3A[Element 2]
+        E3 -.->|long distance| N3B[Element 3]
+    end
+
+    subgraph "Layer 2 - ~6% of nodes"
+        E2[Element 1]
+        N2A[Element 2]
+        N2B[Element 3]
+        N2C[Element 4]
+        N2D[Element 5]
+        N2E[Element 6]
+
+        E2 -.->|M connections| N2A
+        E2 -.->|M connections| N2B
+        N2A -.-> N2C
+        N2B -.-> N2D
+        N2C -.-> N2E
+    end
+
+    subgraph "Layer 1 - ~36% of nodes"
+        E1[Element 1]
+        N1A[Element 2]
+        N1B[Element 3]
+        N1C[...]
+        N1N[Element N]
+
+        E1 -.->|M connections| N1A
+        E1 -.-> N1B
+        N1A -.-> N1C
+        N1C -.-> N1N
+    end
+
+    subgraph "Layer 0 (Bottom) - 100% of nodes (all vectors)"
+        E0[Element 1<br/>Vector: 0.1, 0.2, ...]
+        N0A[Element 2<br/>Vector: 0.5, 0.3, ...]
+        N0B[Element 3<br/>Vector: 0.2, 0.8, ...]
+        N0C[Element 4]
+        N0D[Element 5]
+        N0E[Element 6]
+        N0F[...]
+        N0Z[Element 1M]
+
+        E0 -->|2M connections| N0A
+        E0 --> N0B
+        E0 --> N0C
+        N0A --> N0D
+        N0B --> N0E
+        N0C --> N0F
+        N0E --> N0Z
+    end
+
+    E3 -.->|Descend| E2
+    E2 -.->|Descend| E1
+    E1 -.->|Descend| E0
+
+    style E3 fill:#ff9999
+    style E2 fill:#ffcc99
+    style E1 fill:#ffff99
+    style E0 fill:#99ff99
+
+    Note1[Search Process:<br/>1. Start at Entry Point Layer 3<br/>2. Greedy search: move to closest neighbor<br/>3. When no closer neighbors, descend to Layer 2<br/>4. Repeat for Layers 1, 0<br/>5. At Layer 0, expand to ef_search candidates<br/>6. Return top-k sorted by distance]
+
+    style Note1 fill:#e1f5ff,stroke:#333,stroke-width:2px
