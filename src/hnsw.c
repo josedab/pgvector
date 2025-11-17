@@ -25,8 +25,16 @@ static const struct config_enum_entry hnsw_iterative_scan_options[] = {
 	{NULL, 0, false}
 };
 
+static const struct config_enum_entry hnsw_adaptive_ef_search_options[] = {
+	{"off", HNSW_ADAPTIVE_EF_SEARCH_OFF, false},
+	{"auto", HNSW_ADAPTIVE_EF_SEARCH_AUTO, false},
+	{"strict_order", HNSW_ADAPTIVE_EF_SEARCH_STRICT_ORDER, false},
+	{NULL, 0, false}
+};
+
 int			hnsw_ef_search;
 int			hnsw_iterative_scan;
+int			hnsw_adaptive_ef_search;
 int			hnsw_max_scan_tuples;
 double		hnsw_scan_mem_multiplier;
 int			hnsw_lock_tranche_id;
@@ -90,6 +98,12 @@ HnswInit(void)
 	DefineCustomEnumVariable("hnsw.iterative_scan", "Sets the mode for iterative scans",
 							 NULL, &hnsw_iterative_scan,
 							 HNSW_ITERATIVE_SCAN_OFF, hnsw_iterative_scan_options, PGC_USERSET, 0, NULL, NULL, NULL);
+
+	DefineCustomEnumVariable("hnsw.adaptive_ef_search", "Sets the mode for adaptive ef_search auto-tuning",
+							 "Automatically adjusts ef_search based on filtering selectivity. "
+							 "Valid values are 'off', 'auto', and 'strict_order'.",
+							 &hnsw_adaptive_ef_search,
+							 HNSW_ADAPTIVE_EF_SEARCH_AUTO, hnsw_adaptive_ef_search_options, PGC_USERSET, 0, NULL, NULL, NULL);
 
 	/* This is approximate and does not affect the initial scan */
 	DefineCustomIntVariable("hnsw.max_scan_tuples", "Sets the max number of tuples to visit for iterative scans",

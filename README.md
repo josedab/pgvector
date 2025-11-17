@@ -284,6 +284,50 @@ SELECT ...
 COMMIT;
 ```
 
+#### Adaptive ef_search (Auto-Tuning)
+
+Enable automatic adjustment of `ef_search` based on filtering selectivity (`auto` by default)
+
+```sql
+SET hnsw.adaptive_ef_search = 'auto';
+```
+
+When a query with `LIMIT N` and filtering returns fewer than N results, `ef_search` is automatically increased and the scan continues until sufficient results are found or `max_scan_tuples` is reached.
+
+**Modes:**
+
+- `auto` - Automatically adjusts `ef_search` based on observed selectivity (default, recommended)
+- `strict_order` - Same as `auto` but maintains strict distance ordering
+- `off` - Disables adaptive behavior (uses fixed `ef_search`)
+
+**Example:**
+
+```sql
+-- Without adaptive (may return fewer results than requested)
+SET hnsw.adaptive_ef_search = 'off';
+SET hnsw.ef_search = 40;
+SELECT * FROM products
+WHERE category_id = 42  -- matches 5% of rows
+ORDER BY embedding <-> '[...]'
+LIMIT 20;  -- May return only 2 results
+
+-- With adaptive (automatically finds enough results)
+SET hnsw.adaptive_ef_search = 'auto';
+SET hnsw.ef_search = 40;  -- Starting value
+SELECT * FROM products
+WHERE category_id = 42
+ORDER BY embedding <-> '[...]'
+LIMIT 20;  -- Returns 20 results
+```
+
+This is particularly useful for:
+
+- Multi-tenant applications (filtering by `user_id`)
+- E-commerce (filtering by `category`, `price`, etc.)
+- Time-based queries (filtering by `created_at`)
+
+**Note:** Adaptive ef_search is disabled when `iterative_scan` is enabled.
+
 ### Index Build Time
 
 Indexes build significantly faster when the graph fits into `maintenance_work_mem`
@@ -443,13 +487,21 @@ Exact indexes work well for conditions that match a low percentage of rows. Othe
 CREATE INDEX ON items USING hnsw (embedding vector_l2_ops);
 ```
 
-With approximate indexes, filtering is applied *after* the index is scanned. If a condition matches 10% of rows, with HNSW and the default `hnsw.ef_search` of 40, only 4 rows will match on average. For more rows, increase `hnsw.ef_search`.
+With approximate indexes, filtering is applied *after* the index is scanned. If a condition matches 10% of rows, with HNSW and the default `hnsw.ef_search` of 40, only 4 rows will match on average.
+
+**Recommended:** Use [adaptive ef_search](#adaptive-ef_search-auto-tuning) (enabled by default), which automatically adjusts the search parameters based on filtering selectivity.
+
+```sql
+SET hnsw.adaptive_ef_search = 'auto';  -- default
+```
+
+Alternatively, you can manually increase `hnsw.ef_search`.
 
 ```sql
 SET hnsw.ef_search = 200;
 ```
 
-Starting with 0.8.0, you can enable [iterative index scans](#iterative-index-scans), which will automatically scan more of the index when needed.
+Or enable [iterative index scans](#iterative-index-scans), which will automatically scan more of the index when needed.
 
 ```sql
 SET hnsw.iterative_scan = strict_order;

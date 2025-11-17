@@ -9,6 +9,29 @@
 #include "utils/memutils.h"
 
 /*
+ * Estimate selectivity based on observed results
+ */
+static float
+EstimateSelectivity(int visibleResults, int64 scannedTuples)
+{
+	float		observed;
+	float		prior = 0.1f;	/* Assume 10% selectivity as prior */
+	float		weight;
+
+	/* Initial estimate: assume all qualify */
+	if (scannedTuples == 0)
+		return 1.0f;
+
+	/* Observed selectivity */
+	observed = (float) visibleResults / scannedTuples;
+
+	/* Smooth with prior (avoid 0% or 100% edge cases) */
+	weight = Min(scannedTuples / 100.0, 0.9);	/* More data → trust observed more */
+
+	return weight * observed + (1 - weight) * prior;
+}
+
+/*
  * Algorithm 5 from paper
  */
 static List *
@@ -73,6 +96,41 @@ ResumeScanItems(IndexScanDesc scan)
 	}
 
 	return HnswSearchLayer(base, &so->q, ep, batch_size, 0, index, &so->support, so->m, false, NULL, &so->v, &so->discarded, false, &so->tuples);
+}
+
+/*
+ * Perform adaptive scan with increased ef_search
+ */
+static List *
+AdaptiveScanItems(IndexScanDesc scan, int ef)
+{
+	HnswScanOpaque so = (HnswScanOpaque) scan->opaque;
+	Relation	index = scan->indexRelation;
+	HnswSupport *support = &so->support;
+	List	   *ep;
+	List	   *w;
+	int			m;
+	HnswElement entryPoint;
+	char	   *base = NULL;
+
+	/* Get m and entry point */
+	HnswGetMetaPageInfo(index, &m, &entryPoint);
+
+	if (entryPoint == NULL)
+		return NIL;
+
+	ep = list_make1(HnswEntryCandidate(base, entryPoint, &so->q, index, support, false));
+
+	for (int lc = entryPoint->level; lc >= 1; lc--)
+	{
+		w = HnswSearchLayer(base, &so->q, ep, 1, lc, index, support, m, false, NULL, NULL, NULL, true, NULL);
+		ep = w;
+	}
+
+	/* Use existing visited hash to avoid re-visiting nodes */
+	return HnswSearchLayer(base, &so->q, ep, ef, 0, index, support, m, false, NULL, &so->v,
+						   hnsw_adaptive_ef_search != HNSW_ADAPTIVE_EF_SEARCH_OFF ? &so->discarded : NULL,
+						   false, &so->tuples);
 }
 
 /*
@@ -163,6 +221,9 @@ hnswrescan(IndexScanDesc scan, ScanKey keys, int nkeys, ScanKey orderbys, int no
 	so->discarded = NULL;
 	so->tuples = 0;
 	so->previousDistance = -get_float8_infinity();
+	so->currentEf = hnsw_ef_search;
+	so->resultsReturned = 0;
+	so->initialTuples = 0;
 	MemoryContextReset(so->tmpCtx);
 
 	if (keys && scan->numberOfKeys > 0)
@@ -237,46 +298,105 @@ hnswgettuple(IndexScanDesc scan, ScanDirection dir)
 
 		if (list_length(so->w) == 0)
 		{
-			if (hnsw_iterative_scan == HNSW_ITERATIVE_SCAN_OFF)
-				break;
-
-			/* Empty index */
-			if (so->discarded == NULL)
-				break;
-
-			/* Reached max number of tuples or memory limit */
-			if (so->tuples >= hnsw_max_scan_tuples || MemoryContextMemAllocated(so->tmpCtx, false) > so->maxMemory)
+			/* Try adaptive ef_search if enabled and no iterative scan */
+			if (hnsw_adaptive_ef_search != HNSW_ADAPTIVE_EF_SEARCH_OFF &&
+				hnsw_iterative_scan == HNSW_ITERATIVE_SCAN_OFF &&
+				so->tuples < hnsw_max_scan_tuples &&
+				MemoryContextMemAllocated(so->tmpCtx, false) <= so->maxMemory)
 			{
-				if (pairingheap_is_empty(so->discarded))
+				float		selectivity;
+				int			requiredEf;
+				int			newEf;
+				int			prevEf = so->currentEf;
+
+				/* Save initial tuples count for selectivity estimation */
+				if (so->initialTuples == 0)
+					so->initialTuples = so->tuples;
+
+				/* Estimate selectivity based on results returned vs tuples scanned */
+				selectivity = EstimateSelectivity(so->resultsReturned, so->tuples);
+
+				/* Avoid division by zero */
+				if (selectivity < 0.01f)
+					selectivity = 0.01f;
+
+				/*
+				 * Estimate required ef to get more results We use a heuristic
+				 * multiplier to try to get a reasonable number of results
+				 */
+				requiredEf = (int) ((so->resultsReturned + 20) / selectivity);
+
+				/* Increase ef (with cap and minimum increase) */
+				newEf = Max(requiredEf, prevEf * 2);
+				newEf = Min(newEf, (int) hnsw_max_scan_tuples);
+				newEf = Min(newEf, prevEf * 3);
+
+				/* If we can't increase ef meaningfully, stop */
+				if (newEf <= prevEf)
 					break;
 
-				/* Return remaining tuples */
-				so->w = lappend(so->w, HnswGetSearchCandidate(w_node, pairingheap_remove_first(so->discarded)));
-			}
-			else
-			{
-				/*
-				 * Locking ensures when neighbors are read, the elements they
-				 * reference will not be deleted (and replaced) during the
-				 * iteration.
-				 *
-				 * Elements loaded into memory on previous iterations may have
-				 * been deleted (and replaced), so when reading neighbors, the
-				 * element version must be checked.
-				 */
+				so->currentEf = newEf;
+
+				/* Acquire lock for adaptive scan */
 				LockPage(scan->indexRelation, HNSW_SCAN_LOCK, ShareLock);
 
-				so->w = ResumeScanItems(scan);
+				/* Perform adaptive scan with increased ef */
+				so->w = AdaptiveScanItems(scan, newEf);
 
 				UnlockPage(scan->indexRelation, HNSW_SCAN_LOCK, ShareLock);
 
 #if defined(HNSW_MEMORY)
 				ShowMemoryUsage(so);
 #endif
-			}
 
-			if (list_length(so->w) == 0)
+				if (list_length(so->w) == 0)
+					break;
+			}
+			else if (hnsw_iterative_scan == HNSW_ITERATIVE_SCAN_OFF)
+			{
 				break;
+			}
+			else
+			{
+				/* Original iterative scan logic */
+				/* Empty index */
+				if (so->discarded == NULL)
+					break;
+
+				/* Reached max number of tuples or memory limit */
+				if (so->tuples >= hnsw_max_scan_tuples || MemoryContextMemAllocated(so->tmpCtx, false) > so->maxMemory)
+				{
+					if (pairingheap_is_empty(so->discarded))
+						break;
+
+					/* Return remaining tuples */
+					so->w = lappend(so->w, HnswGetSearchCandidate(w_node, pairingheap_remove_first(so->discarded)));
+				}
+				else
+				{
+					/*
+					 * Locking ensures when neighbors are read, the elements
+					 * they reference will not be deleted (and replaced) during
+					 * the iteration.
+					 *
+					 * Elements loaded into memory on previous iterations may
+					 * have been deleted (and replaced), so when reading
+					 * neighbors, the element version must be checked.
+					 */
+					LockPage(scan->indexRelation, HNSW_SCAN_LOCK, ShareLock);
+
+					so->w = ResumeScanItems(scan);
+
+					UnlockPage(scan->indexRelation, HNSW_SCAN_LOCK, ShareLock);
+
+#if defined(HNSW_MEMORY)
+					ShowMemoryUsage(so);
+#endif
+				}
+
+				if (list_length(so->w) == 0)
+					break;
+			}
 		}
 
 		sc = llast(so->w);
@@ -306,6 +426,17 @@ hnswgettuple(IndexScanDesc scan, ScanDirection dir)
 
 			so->previousDistance = sc->distance;
 		}
+
+		if (hnsw_adaptive_ef_search == HNSW_ADAPTIVE_EF_SEARCH_STRICT_ORDER)
+		{
+			if (sc->distance < so->previousDistance)
+				continue;
+
+			so->previousDistance = sc->distance;
+		}
+
+		/* Count results returned for adaptive ef_search */
+		so->resultsReturned++;
 
 		MemoryContextSwitchTo(oldCtx);
 

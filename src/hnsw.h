@@ -110,6 +110,7 @@
 /* Variables */
 extern int	hnsw_ef_search;
 extern int	hnsw_iterative_scan;
+extern int	hnsw_adaptive_ef_search;
 extern int	hnsw_max_scan_tuples;
 extern double hnsw_scan_mem_multiplier;
 extern int	hnsw_lock_tranche_id;
@@ -120,6 +121,13 @@ typedef enum HnswIterativeScanMode
 	HNSW_ITERATIVE_SCAN_RELAXED,
 	HNSW_ITERATIVE_SCAN_STRICT
 }			HnswIterativeScanMode;
+
+typedef enum HnswAdaptiveEfSearchMode
+{
+	HNSW_ADAPTIVE_EF_SEARCH_OFF,
+	HNSW_ADAPTIVE_EF_SEARCH_AUTO,
+	HNSW_ADAPTIVE_EF_SEARCH_STRICT_ORDER
+}			HnswAdaptiveEfSearchMode;
 
 typedef struct HnswElementData HnswElementData;
 typedef struct HnswNeighborArray HnswNeighborArray;
@@ -378,6 +386,11 @@ typedef struct HnswScanOpaqueData
 
 	/* Support functions */
 	HnswSupport support;
+
+	/* Adaptive ef_search fields */
+	int			currentEf;
+	int			resultsReturned;
+	int64		initialTuples;
 }			HnswScanOpaqueData;
 
 typedef HnswScanOpaqueData * HnswScanOpaque;
