@@ -1,0 +1,24 @@
+# IVFFlat Parameter Sweep Benchmark
+#
+# Tests recall/QPS for different IVFFlat parameter combinations.
+# IVFFlat is simpler than HNSW but can be faster for certain use cases.
+
+name: "IVFFlat Parameter Sweep"
+index_type: ivfflat
+
+parameters:
+  # lists: Number of inverted lists (clusters)
+  # Rule of thumb: lists = rows / 1000
+  # Higher lists = better recall but slower queries
+  lists: [100, 1000, 5000]
+
+  # probes: Number of lists to search at query time
+  # Higher probes = better recall but slower queries
+  # probes <= lists
+  probes: [1, 10, 50, 100]
+
+metrics:
+  - recall
+  - qps
+  - build_time
+  - latency

@@ -1,0 +1,14 @@
+# pgvector Benchmarking Suite Dependencies
+
+# Database connection
+psycopg2-binary>=2.9.0
+
+# Numerical operations
+numpy>=1.20.0
+
+# Scenario files (YAML)
+pyyaml>=6.0
+
+# Visualization (optional, for visualize.py)
+matplotlib>=3.5.0
+plotly>=5.0.0

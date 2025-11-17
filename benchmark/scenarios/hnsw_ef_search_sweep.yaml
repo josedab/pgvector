@@ -1,0 +1,21 @@
+# HNSW ef_search Sweep
+#
+# Fine-tune the ef_search parameter for an already-built HNSW index.
+# This is useful when you want to adjust the recall/speed trade-off
+# without rebuilding the index.
+
+name: "HNSW ef_search Tuning"
+index_type: hnsw
+
+parameters:
+  # Fixed build parameters
+  m: [16]
+  ef_construction: [64]
+
+  # Variable search parameter
+  ef_search: [10, 20, 40, 64, 100, 150, 200, 300, 400]
+
+metrics:
+  - recall
+  - qps
+  - latency

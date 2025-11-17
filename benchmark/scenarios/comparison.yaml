@@ -1,0 +1,39 @@
+# HNSW vs. IVFFlat Comparison
+#
+# Head-to-head comparison of both index types with recommended defaults.
+# Use this to decide which index type is best for your dataset.
+
+name: "HNSW vs IVFFlat"
+
+compare:
+  # HNSW with recommended defaults
+  - index: hnsw
+    params:
+      m: 16
+      ef_construction: 64
+      ef_search: 40
+
+  # HNSW with higher recall settings
+  - index: hnsw
+    params:
+      m: 16
+      ef_construction: 64
+      ef_search: 100
+
+  # IVFFlat with recommended defaults
+  - index: ivfflat
+    params:
+      lists: 1000
+      probes: 10
+
+  # IVFFlat with higher recall settings
+  - index: ivfflat
+    params:
+      lists: 1000
+      probes: 50
+
+metrics:
+  - recall
+  - qps
+  - build_time
+  - index_size

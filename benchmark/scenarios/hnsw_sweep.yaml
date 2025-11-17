@@ -1,0 +1,27 @@
+# HNSW Parameter Sweep Benchmark
+#
+# Tests recall/QPS for different HNSW parameter combinations.
+# This helps you understand the trade-offs between build time,
+# query performance, and recall accuracy.
+
+name: "HNSW Parameter Sweep"
+index_type: hnsw
+
+parameters:
+  # m: Maximum number of connections per layer
+  # Higher m = better recall but slower build and more memory
+  m: [8, 16, 32, 64]
+
+  # ef_construction: Size of dynamic candidate list during index construction
+  # Higher ef_construction = better index quality but slower build
+  ef_construction: [64]
+
+  # ef_search: Size of dynamic candidate list during search
+  # Higher ef_search = better recall but slower queries
+  ef_search: [40, 100, 200, 400]
+
+metrics:
+  - recall
+  - qps
+  - build_time
+  - latency
