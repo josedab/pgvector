@@ -20,6 +20,10 @@
 #include "utils/float.h"
 #include "utils/lsyscache.h"
 #include "utils/numeric.h"
+#include "utils/rel.h"
+#include "access/htup_details.h"
+#include "storage/bufmgr.h"
+#include "funcapi.h"
 #include "vector.h"
 
 #if PG_VERSION_NUM >= 160000
@@ -36,7 +40,7 @@
 #endif
 
 #if PG_VERSION_NUM >= 180000
-PG_MODULE_MAGIC_EXT(.name = "vector",.version = "0.8.1");
+PG_MODULE_MAGIC_EXT(.name = "vector",.version = "0.9.0");
 #else
 PG_MODULE_MAGIC;
 #endif
@@ -1318,4 +1322,125 @@ sparsevec_to_vector(PG_FUNCTION_ARGS)
 		result->x[svec->indices[i]] = values[i];
 
 	PG_RETURN_POINTER(result);
+}
+
+/*
+ * Get HNSW index statistics
+ * Returns: index_name, m, ef_construction, num_elements, index_size_bytes
+ */
+FUNCTION_PREFIX PG_FUNCTION_INFO_V1(pg_vector_hnsw_stats_internal);
+Datum
+pg_vector_hnsw_stats_internal(PG_FUNCTION_ARGS)
+{
+	Oid			indexoid = PG_GETARG_OID(0);
+	Relation	index;
+	HnswMetaPage metap;
+	Buffer		buf;
+	Page		page;
+	Datum		values[5];
+	bool		nulls[5];
+	TupleDesc	tupdesc;
+	HeapTuple	tuple;
+
+	/* Open the index relation */
+	index = index_open(indexoid, AccessShareLock);
+
+	/* Verify it's an HNSW index */
+	if (index->rd_amroutine == NULL ||
+		strcmp(index->rd_amroutine->amname, "hnsw") != 0)
+	{
+		index_close(index, AccessShareLock);
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("relation \"%s\" is not an HNSW index",
+						RelationGetRelationName(index))));
+	}
+
+	/* Read metapage */
+	buf = ReadBuffer(index, HNSW_METAPAGE_BLKNO);
+	LockBuffer(buf, BUFFER_LOCK_SHARE);
+	page = BufferGetPage(buf);
+	metap = HnswPageGetMeta(page);
+
+	/* Build result tuple */
+	if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("function returning record called in context that cannot accept type record")));
+
+	tupdesc = BlessTupleDesc(tupdesc);
+
+	memset(nulls, 0, sizeof(nulls));
+
+	values[0] = Int32GetDatum(metap->m);
+	values[1] = Int32GetDatum(metap->efConstruction);
+	values[2] = Float8GetDatum(RelationGetNumberOfBlocks(index));  /* Approximation */
+	values[3] = Int64GetDatum(pg_relation_size(indexoid));
+	values[4] = Int32GetDatum(metap->dimensions);
+
+	UnlockReleaseBuffer(buf);
+	index_close(index, AccessShareLock);
+
+	tuple = heap_form_tuple(tupdesc, values, nulls);
+	PG_RETURN_DATUM(HeapTupleGetDatum(tuple));
+}
+
+/*
+ * Get IVFFlat index statistics
+ * Returns: index_name, lists, num_elements, index_size_bytes
+ */
+FUNCTION_PREFIX PG_FUNCTION_INFO_V1(pg_vector_ivfflat_stats_internal);
+Datum
+pg_vector_ivfflat_stats_internal(PG_FUNCTION_ARGS)
+{
+	Oid			indexoid = PG_GETARG_OID(0);
+	Relation	index;
+	IvfflatMetaPage metap;
+	Buffer		buf;
+	Page		page;
+	Datum		values[4];
+	bool		nulls[4];
+	TupleDesc	tupdesc;
+	HeapTuple	tuple;
+
+	/* Open the index relation */
+	index = index_open(indexoid, AccessShareLock);
+
+	/* Verify it's an IVFFlat index */
+	if (index->rd_amroutine == NULL ||
+		strcmp(index->rd_amroutine->amname, "ivfflat") != 0)
+	{
+		index_close(index, AccessShareLock);
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("relation \"%s\" is not an IVFFlat index",
+						RelationGetRelationName(index))));
+	}
+
+	/* Read metapage */
+	buf = ReadBuffer(index, IVFFLAT_METAPAGE_BLKNO);
+	LockBuffer(buf, BUFFER_LOCK_SHARE);
+	page = BufferGetPage(buf);
+	metap = IvfflatPageGetMeta(page);
+
+	/* Build result tuple */
+	if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("function returning record called in context that cannot accept type record")));
+
+	tupdesc = BlessTupleDesc(tupdesc);
+
+	memset(nulls, 0, sizeof(nulls));
+
+	values[0] = Int32GetDatum(metap->lists);
+	values[1] = Float8GetDatum(RelationGetNumberOfBlocks(index));  /* Approximation */
+	values[2] = Int64GetDatum(pg_relation_size(indexoid));
+	values[3] = Int32GetDatum(metap->dimensions);
+
+	UnlockReleaseBuffer(buf);
+	index_close(index, AccessShareLock);
+
+	tuple = heap_form_tuple(tupdesc, values, nulls);
+	PG_RETURN_DATUM(HeapTupleGetDatum(tuple));
 }

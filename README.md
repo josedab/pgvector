@@ -539,6 +539,124 @@ SET ivfflat.max_probes = 100;
 
 Note: If this is lower than `ivfflat.probes`, `ivfflat.probes` will be used
 
+## Observability & Monitoring
+
+Monitor index health and performance with built-in observability features.
+
+### HNSW Index Statistics
+
+View statistics for all HNSW indexes:
+
+```sql
+SELECT * FROM pg_vector_hnsw_stats;
+```
+
+Returns:
+- `index_name` - name of the index
+- `index_size_bytes` - total size of the index on disk
+- `m` - maximum connections per layer
+- `ef_construction` - size of dynamic candidate list used during construction
+- `num_pages` - approximate number of pages in the index
+- `dimensions` - dimensionality of vectors
+
+Example output:
+
+```
+   index_name    | index_size_bytes |  m  | ef_construction | num_pages | dimensions
+-----------------+------------------+-----+-----------------+-----------+------------
+ items_emb_idx   |          2621440 |  16 |              64 |       320 |        384
+```
+
+### IVFFlat Index Statistics
+
+View statistics for all IVFFlat indexes:
+
+```sql
+SELECT * FROM pg_vector_ivfflat_stats;
+```
+
+Returns:
+- `index_name` - name of the index
+- `index_size_bytes` - total size of the index on disk
+- `lists` - number of inverted lists (clusters)
+- `num_pages` - approximate number of pages in the index
+- `dimensions` - dimensionality of vectors
+
+Example output:
+
+```
+     index_name     | index_size_bytes | lists | num_pages | dimensions
+--------------------+------------------+-------+-----------+------------
+ products_emb_idx   |          5242880 |  100  |       640 |        768
+```
+
+### Index Health Check
+
+Get health status and recommendations for any vector index:
+
+```sql
+SELECT * FROM pg_vector_index_health('items_embedding_idx');
+```
+
+Returns:
+- `index_type` - type of index (hnsw or ivfflat)
+- `index_size_mb` - size in megabytes
+- `health_score` - overall health score (0-100)
+- `recommendations` - array of recommendations for improving index performance
+
+Example usage:
+
+```sql
+-- Check health of a specific index
+SELECT * FROM pg_vector_index_health('my_index_name');
+
+-- Get health for all vector indexes
+SELECT i.indexrelid::regclass as index_name, h.*
+FROM pg_index i
+JOIN pg_class c ON i.indexrelid = c.oid
+JOIN pg_am am ON c.relam = am.oid
+CROSS JOIN LATERAL pg_vector_index_health(i.indexrelid) h
+WHERE am.amname IN ('hnsw', 'ivfflat');
+```
+
+### Use Cases
+
+**Debugging Performance Issues:**
+Check if your index parameters are appropriate:
+
+```sql
+-- See actual parameters used for index creation
+SELECT index_name, m, ef_construction
+FROM pg_vector_hnsw_stats
+WHERE index_name = 'my_slow_index';
+```
+
+**Monitoring Index Growth:**
+Track index size over time:
+
+```sql
+-- Monitor index sizes
+SELECT
+    index_name,
+    pg_size_pretty(index_size_bytes) as size
+FROM pg_vector_hnsw_stats
+ORDER BY index_size_bytes DESC;
+```
+
+**Capacity Planning:**
+Understand storage requirements:
+
+```sql
+-- Compare index sizes across tables
+SELECT
+    h.index_name,
+    pg_size_pretty(h.index_size_bytes) as index_size,
+    h.m,
+    h.ef_construction
+FROM pg_vector_hnsw_stats h
+ORDER BY h.index_size_bytes DESC;
+```
+
 ## Half-Precision Vectors
 
 Use the `halfvec` type to store half-precision vectors

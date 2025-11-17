@@ -89,6 +89,15 @@ extern int	ivfflat_probes;
 extern int	ivfflat_iterative_scan;
 extern int	ivfflat_max_probes;
 
+/* Statistics structures for observability */
+typedef struct IvfflatScanStats
+{
+	int64		query_count;
+	int64		total_candidates_scanned;
+	int64		total_distance_computations;
+	int64		total_probes_used;
+}			IvfflatScanStats;
+
 typedef enum IvfflatIterativeScanMode
 {
 	IVFFLAT_ITERATIVE_SCAN_OFF,
@@ -286,6 +295,11 @@ typedef struct IvfflatScanOpaqueData
 	BlockNumber *listPages;
 	int			listIndex;
 	IvfflatScanList *lists;
+
+	/* Statistics tracking */
+	int64		candidates_scanned;
+	int64		distance_computations;
+	int64		probes_used;
 }			IvfflatScanOpaqueData;
 
 typedef IvfflatScanOpaqueData * IvfflatScanOpaque;

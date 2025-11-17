@@ -114,6 +114,15 @@ extern int	hnsw_max_scan_tuples;
 extern double hnsw_scan_mem_multiplier;
 extern int	hnsw_lock_tranche_id;
 
+/* Statistics structures for observability */
+typedef struct HnswScanStats
+{
+	int64		query_count;
+	int64		total_candidates_scanned;
+	int64		total_distance_computations;
+	int64		total_tuples_visited;
+}			HnswScanStats;
+
 typedef enum HnswIterativeScanMode
 {
 	HNSW_ITERATIVE_SCAN_OFF,
@@ -378,6 +387,10 @@ typedef struct HnswScanOpaqueData
 
 	/* Support functions */
 	HnswSupport support;
+
+	/* Statistics tracking */
+	int64		candidates_scanned;
+	int64		distance_computations;
 }			HnswScanOpaqueData;
 
 typedef HnswScanOpaqueData * HnswScanOpaque;

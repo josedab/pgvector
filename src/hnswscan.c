@@ -165,6 +165,10 @@ hnswrescan(IndexScanDesc scan, ScanKey keys, int nkeys, ScanKey orderbys, int no
 	so->previousDistance = -get_float8_infinity();
 	MemoryContextReset(so->tmpCtx);
 
+	/* Reset statistics */
+	so->candidates_scanned = 0;
+	so->distance_computations = 0;
+
 	if (keys && scan->numberOfKeys > 0)
 		memmove(scan->keyData, keys, scan->numberOfKeys * sizeof(ScanKeyData));
 
@@ -217,6 +221,9 @@ hnswgettuple(IndexScanDesc scan, ScanDirection dir)
 		LockPage(scan->indexRelation, HNSW_SCAN_LOCK, ShareLock);
 
 		so->w = GetScanItems(scan, value);
+
+		/* Track candidates scanned */
+		so->candidates_scanned = list_length(so->w);
 
 		/* Release shared lock */
 		UnlockPage(scan->indexRelation, HNSW_SCAN_LOCK, ShareLock);

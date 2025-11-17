@@ -116,6 +116,7 @@ GetScanItems(IndexScanDesc scan, Datum value)
 	TupleDesc	tupdesc = RelationGetDescr(scan->indexRelation);
 	TupleTableSlot *slot = so->vslot;
 	int			batchProbes = 0;
+	int64		candidates_in_batch = 0;
 
 	tuplesort_reset(so->sortstate);
 
@@ -123,6 +124,9 @@ GetScanItems(IndexScanDesc scan, Datum value)
 	while (so->listIndex < so->maxProbes && (++batchProbes) <= so->probes)
 	{
 		BlockNumber searchPage = so->listPages[so->listIndex++];
+
+		/* Track probes used */
+		so->probes_used++;
 
 		/* Search all entry pages for list */
 		while (BlockNumberIsValid(searchPage))
@@ -160,6 +164,10 @@ GetScanItems(IndexScanDesc scan, Datum value)
 				ExecStoreVirtualTuple(slot);
 
 				tuplesort_puttupleslot(so->sortstate, slot);
+
+				/* Track candidates scanned and distance computations */
+				candidates_in_batch++;
+				so->distance_computations++;
 			}
 
 			searchPage = IvfflatPageGetOpaque(page)->nextblkno;
@@ -167,6 +175,9 @@ GetScanItems(IndexScanDesc scan, Datum value)
 			UnlockReleaseBuffer(buf);
 		}
 	}
+
+	/* Update total candidates scanned */
+	so->candidates_scanned += candidates_in_batch;
 
 	tuplesort_performsort(so->sortstate);
 
@@ -325,6 +336,11 @@ ivfflatrescan(IndexScanDesc scan, ScanKey keys, int nkeys, ScanKey orderbys, int
 	so->first = true;
 	pairingheap_reset(so->listQueue);
 	so->listIndex = 0;
+
+	/* Reset statistics */
+	so->candidates_scanned = 0;
+	so->distance_computations = 0;
+	so->probes_used = 0;
 
 	if (keys && scan->numberOfKeys > 0)
 		memmove(scan->keyData, keys, scan->numberOfKeys * sizeof(ScanKeyData));
