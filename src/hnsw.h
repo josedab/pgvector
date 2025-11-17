@@ -121,6 +121,14 @@ typedef enum HnswIterativeScanMode
 	HNSW_ITERATIVE_SCAN_STRICT
 }			HnswIterativeScanMode;
 
+typedef enum HnswNeighborSelection
+{
+	HNSW_NEIGHBOR_SIMPLE,			/* Keep M closest neighbors */
+	HNSW_NEIGHBOR_SOPHISTICATED		/* Diversity-based selection (HNSW paper Algorithm 4) */
+}			HnswNeighborSelection;
+
+extern int	hnsw_neighbor_selection;
+
 typedef struct HnswElementData HnswElementData;
 typedef struct HnswNeighborArray HnswNeighborArray;
 
@@ -312,6 +320,7 @@ typedef struct HnswMetaPageData
 	OffsetNumber entryOffno;
 	int16		entryLevel;
 	BlockNumber insertPage;
+	uint8		neighborSelection;	/* 0 = simple, 1 = sophisticated */
 }			HnswMetaPageData;
 
 typedef HnswMetaPageData * HnswMetaPage;

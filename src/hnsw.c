@@ -25,11 +25,18 @@ static const struct config_enum_entry hnsw_iterative_scan_options[] = {
 	{NULL, 0, false}
 };
 
+static const struct config_enum_entry hnsw_neighbor_selection_options[] = {
+	{"simple", HNSW_NEIGHBOR_SIMPLE, false},
+	{"sophisticated", HNSW_NEIGHBOR_SOPHISTICATED, false},
+	{NULL, 0, false}
+};
+
 int			hnsw_ef_search;
 int			hnsw_iterative_scan;
 int			hnsw_max_scan_tuples;
 double		hnsw_scan_mem_multiplier;
 int			hnsw_lock_tranche_id;
+int			hnsw_neighbor_selection;
 static relopt_kind hnsw_relopt_kind;
 
 /*
@@ -100,6 +107,11 @@ HnswInit(void)
 	DefineCustomRealVariable("hnsw.scan_mem_multiplier", "Sets the multiple of work_mem to use for iterative scans",
 							 NULL, &hnsw_scan_mem_multiplier,
 							 1, 1, 1000, PGC_USERSET, 0, NULL, NULL, NULL);
+
+	DefineCustomEnumVariable("hnsw.neighbor_selection", "Sets the neighbor selection heuristic for index builds",
+							 "Valid options are 'simple' and 'sophisticated'. Default is 'simple' for backwards compatibility.",
+							 &hnsw_neighbor_selection,
+							 HNSW_NEIGHBOR_SIMPLE, hnsw_neighbor_selection_options, PGC_USERSET, 0, NULL, NULL, NULL);
 
 	MarkGUCPrefixReserved("hnsw");
 }

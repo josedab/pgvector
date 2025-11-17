@@ -326,6 +326,34 @@ HnswGetMetaPageInfo(Relation index, int *m, HnswElement * entryPoint)
 }
 
 /*
+ * Get the neighbor selection mode from index metadata
+ * Returns true if sophisticated heuristic should be used
+ */
+static bool
+HnswGetNeighborSelectionMode(Relation index)
+{
+	Buffer		buf;
+	Page		page;
+	HnswMetaPage metap;
+	bool		useSophisticated;
+
+	/* Use GUC value if index is NULL (in-memory build) */
+	if (index == NULL)
+		return (hnsw_neighbor_selection == HNSW_NEIGHBOR_SOPHISTICATED);
+
+	buf = ReadBuffer(index, HNSW_METAPAGE_BLKNO);
+	LockBuffer(buf, BUFFER_LOCK_SHARE);
+	page = BufferGetPage(buf);
+	metap = HnswPageGetMeta(page);
+
+	useSophisticated = (metap->neighborSelection == HNSW_NEIGHBOR_SOPHISTICATED);
+
+	UnlockReleaseBuffer(buf);
+
+	return useSophisticated;
+}
+
+/*
  * Get the entry point
  */
 HnswElement
@@ -1053,9 +1081,11 @@ CheckElementCloser(char *base, HnswCandidate * e, List *r, HnswSupport * support
 
 /*
  * Algorithm 4 from paper
+ * When useSophisticated is false, implements simple heuristic (keep M closest neighbors)
+ * When useSophisticated is true, implements sophisticated heuristic (diversity-based selection)
  */
 static List *
-SelectNeighbors(char *base, List *c, int lm, HnswSupport * support, bool *closerSet, HnswCandidate * newCandidate, HnswCandidate * *pruned, bool sortCandidates)
+SelectNeighbors(char *base, List *c, int lm, HnswSupport * support, bool *closerSet, HnswCandidate * newCandidate, HnswCandidate * *pruned, bool sortCandidates, bool useSophisticated)
 {
 	List	   *r = NIL;
 	List	   *w = list_copy(c);
@@ -1087,8 +1117,13 @@ SelectNeighbors(char *base, List *c, int lm, HnswSupport * support, bool *closer
 
 		w = list_delete_last(w);
 
-		/* Use previous state of r and wd to skip work when possible */
-		if (mustCalculate)
+		/* Simple heuristic: just keep M closest neighbors without diversity check */
+		if (!useSophisticated)
+		{
+			e->closer = true;
+		}
+		/* Sophisticated heuristic: use previous state of r and wd to skip work when possible */
+		else if (mustCalculate)
 			e->closer = CheckElementCloser(base, e, r, support);
 		else if (list_length(added) > 0)
 		{
@@ -1194,13 +1229,14 @@ HnswUpdateConnection(char *base, HnswNeighborArray * neighbors, HnswElement newE
 		/* Shrink connections */
 		List	   *c = NIL;
 		HnswCandidate *pruned = NULL;
+		bool		useSophisticated = HnswGetNeighborSelectionMode(index);
 
 		/* Add candidates */
 		for (int i = 0; i < neighbors->length; i++)
 			c = lappend(c, &neighbors->items[i]);
 		c = lappend(c, &newHc);
 
-		SelectNeighbors(base, c, lm, support, &neighbors->closerSet, &newHc, &pruned, true);
+		SelectNeighbors(base, c, lm, support, &neighbors->closerSet, &newHc, &pruned, true, useSophisticated);
 
 		/* Should not happen */
 		if (pruned == NULL)
@@ -1341,7 +1377,11 @@ HnswFindElementNeighbors(char *base, HnswElement element, HnswElement entryPoint
 		 * sortCandidates to true for in-memory builds to enable closer
 		 * caching, but there does not seem to be a difference in performance.
 		 */
-		neighbors = SelectNeighbors(base, lw, lm, support, &HnswGetNeighbors(base, element, lc)->closerSet, NULL, NULL, false);
+		{
+			bool		useSophisticated = HnswGetNeighborSelectionMode(index);
+
+			neighbors = SelectNeighbors(base, lw, lm, support, &HnswGetNeighbors(base, element, lc)->closerSet, NULL, NULL, false, useSophisticated);
+		}
 
 		AddConnections(base, element, neighbors, lc);
 
