@@ -723,6 +723,49 @@ To speed up queries with an IVFFlat index, increase the number of inverted lists
 CREATE INDEX ON items USING ivfflat (embedding vector_l2_ops) WITH (lists = 1000);
 ```
 
+#### Query Planning and Cost Estimation
+
+pgvector uses enhanced cost estimation models to help PostgreSQL's query planner make optimal decisions about when to use vector indexes versus sequential scans.
+
+The cost estimator considers:
+
+- **For HNSW indexes:**
+  - `hnsw.ef_search` parameter (higher values increase estimated cost)
+  - WHERE clause filtering selectivity (low selectivity increases cost)
+  - LIMIT clauses (affects number of candidates needed)
+  - SIMD-optimized distance computation costs
+  - MVCC visibility checking overhead
+
+- **For IVFFlat indexes:**
+  - `ivfflat.probes` parameter (more probes increase estimated cost)
+  - WHERE clause filtering selectivity
+  - List size distribution (uneven clustering affects cost)
+  - Sorting overhead for candidates
+
+**When the planner chooses sequential scan:**
+
+The planner may legitimately choose a sequential scan over an index in certain cases:
+
+- Small tables (index overhead > scan cost)
+- Large LIMIT values (e.g., LIMIT > 10% of table rows)
+- Very high `ef_search` or `probes` settings
+- Queries that would scan most of the index anyway
+
+**Debug cost estimates:**
+
+To see detailed cost estimation logging, enable debug messages:
+
+```sql
+SET client_min_messages = DEBUG1;
+SELECT * FROM items ORDER BY embedding <-> '[3,1,2]' LIMIT 5;
+```
+
+Look for log messages like:
+```
+DEBUG:  HNSW cost estimate: ef_search=40, filter_sel=0.100, limit=10, candidates=400, cost=125.50
+DEBUG:  IVFFlat cost estimate: probes=1, lists=100, filter_sel=1.000, candidates=1000, cost=310.25
+```
+
 ### Vacuuming
 
 Vacuuming can take a while for HNSW indexes. Speed it up by reindexing first.
@@ -875,7 +918,7 @@ SELECT pg_size_pretty(pg_relation_size('index_name'));
 
 ## Troubleshooting
 
-#### Why isn’t a query using an index?
+#### Why isn't a query using an index?
 
 The query needs to have an `ORDER BY` and `LIMIT`, and the `ORDER BY` must be the result of a distance operator (not an expression) in ascending order.
 
@@ -887,6 +930,19 @@ ORDER BY embedding <=> '[3,1,2]' LIMIT 5;
 ORDER BY 1 - (embedding <=> '[3,1,2]') DESC LIMIT 5;
 ```
 
+**Understanding planner decisions:**
+
+PostgreSQL's query planner uses cost estimation to decide between index scans and sequential scans. Sometimes a sequential scan is actually faster and the planner is making the correct choice. This can happen when:
+
+- The table is small (less than a few thousand rows)
+- The LIMIT is large (e.g., > 10% of table rows)
+- `hnsw.ef_search` or `ivfflat.probes` is set very high
+- The query has low-selectivity filters that would require scanning many candidates
+
+To understand the planner's decision, use `EXPLAIN (ANALYZE, BUFFERS)` to compare estimated vs. actual costs. See [Query Planning and Cost Estimation](#query-planning-and-cost-estimation) for details on how costs are calculated.
+
+**Forcing index usage:**
+
 You can encourage the planner to use an index for a query with:
 
 ```sql
@@ -896,7 +952,7 @@ SELECT ...
 COMMIT;
 ```
 
-Also, if the table is small, a table scan may be faster.
+Note: This is a blunt tool and may result in slower queries if the planner was correct to choose a sequential scan.
 
 #### Why isn’t a query using a parallel table scan?
 

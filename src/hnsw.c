@@ -122,7 +122,87 @@ hnswbuildphasename(int64 phasenum)
 }
 
 /*
+ * Helper function to estimate filtering selectivity for HNSW scans
+ * This estimates how many tuples will pass WHERE clause filters
+ */
+static double
+estimate_hnsw_filtering_selectivity(PlannerInfo *root, IndexPath *path)
+{
+	double		selectivity = 1.0;
+	ListCell   *lc;
+
+	/*
+	 * Examine base restriction clauses to estimate filtering selectivity.
+	 * This helps predict how many candidates we'll need to scan when
+	 * combining vector similarity search with WHERE clause filters.
+	 */
+	if (path->indexinfo->indrestrictinfo != NIL)
+	{
+		List	   *selectivityQuals = NIL;
+
+		foreach(lc, path->indexinfo->indrestrictinfo)
+		{
+			RestrictInfo *rinfo = (RestrictInfo *) lfirst(lc);
+
+			/* Skip clauses that are handled by the index itself */
+			if (rinfo->pseudoconstant)
+				continue;
+
+			selectivityQuals = lappend(selectivityQuals, rinfo);
+		}
+
+		if (selectivityQuals != NIL)
+		{
+			/*
+			 * Use PostgreSQL's clauselist_selectivity to estimate the combined
+			 * selectivity of all filter clauses
+			 */
+			selectivity = clauselist_selectivity(root,
+												 selectivityQuals,
+												 path->indexinfo->rel->relid,
+												 JOIN_INNER,
+												 NULL);
+		}
+	}
+
+	/* Ensure selectivity is bounded */
+	if (selectivity < 0.0001)
+		selectivity = 0.0001;	/* Avoid division by zero or extreme values */
+	if (selectivity > 1.0)
+		selectivity = 1.0;
+
+	return selectivity;
+}
+
+/*
+ * Helper function to extract LIMIT from path
+ * Returns -1 if no limit is present
+ */
+static double
+extract_limit_from_path(PlannerInfo *root, Path *path)
+{
+	double		limit_tuples = -1;
+
+	/*
+	 * Check if there's a limit on the number of rows.
+	 * path->parent->tuples gives us the estimated output rows,
+	 * which may be limited by a LIMIT clause.
+	 */
+	if (root->limit_tuples >= 0)
+		limit_tuples = root->limit_tuples;
+
+	return limit_tuples;
+}
+
+/*
  * Estimate the cost of an index scan
+ *
+ * This enhanced cost model considers:
+ * - ef_search parameter (higher ef = more candidates scanned)
+ * - Filtering selectivity (WHERE clauses reduce effective results)
+ * - LIMIT clauses (affects number of candidates needed)
+ * - SIMD-optimized distance computation costs
+ * - MVCC visibility checking overhead
  */
 static void
 hnswcostestimate(PlannerInfo *root, IndexPath *path, double loop_count,
@@ -136,6 +216,11 @@ hnswcostestimate(PlannerInfo *root, IndexPath *path, double loop_count,
 	double		startupPages;
 	double		spc_seq_page_cost;
 	Relation	index;
+	double		filtering_selectivity;
+	double		limit_tuples;
+	double		candidates_scanned;
+	double		cost_per_candidate;
+	double		mvcc_overhead = 1.1;	/* 10% overhead for MVCC checks */
 
 	/* Never use index without order */
 	if (path->indexorderbys == NIL)
@@ -159,6 +244,12 @@ hnswcostestimate(PlannerInfo *root, IndexPath *path, double loop_count,
 	index = index_open(path->indexinfo->indexoid, NoLock);
 	HnswGetMetaPageInfo(index, &m, NULL);
 	index_close(index, NoLock);
+
+	/* Estimate filtering selectivity from WHERE clauses */
+	filtering_selectivity = estimate_hnsw_filtering_selectivity(root, path);
+
+	/* Extract LIMIT if present */
+	limit_tuples = extract_limit_from_path(root, &path->path);
 
 	/*
 	 * HNSW cost estimation follows a formula that accounts for the total
@@ -198,6 +289,51 @@ hnswcostestimate(PlannerInfo *root, IndexPath *path, double loop_count,
 
 		if (ratio > 1)
 			ratio = 1;
+
+		/*
+		 * Estimate candidates scanned based on ef_search and filtering.
+		 * When filtering selectivity is low, we may need multiple rounds
+		 * of candidates to satisfy the limit (if present).
+		 */
+		candidates_scanned = hnsw_ef_search;
+
+		if (filtering_selectivity < 1.0 && limit_tuples > 0)
+		{
+			/*
+			 * With filtering, we need more candidates to get enough results.
+			 * This is a simplified model - in reality, the index uses
+			 * adaptive ef_search expansion.
+			 */
+			double		needed_results = Min(limit_tuples, path->path.rows);
+			double		estimated_rounds = needed_results / (hnsw_ef_search * filtering_selectivity);
+
+			if (estimated_rounds > 1.0)
+			{
+				candidates_scanned = hnsw_ef_search * estimated_rounds;
+				/* Cap at max_scan_tuples to avoid extreme estimates */
+				candidates_scanned = Min(candidates_scanned, hnsw_max_scan_tuples);
+			}
+		}
+
+		/*
+		 * Cost per candidate includes:
+		 * - Distance computation (SIMD-optimized, ~100x cpu_operator_cost)
+		 * - Heap tuple fetch (~10% need actual heap access for visibility)
+		 */
+		cost_per_candidate = cpu_operator_cost * 100.0 +	/* Distance calc */
+			random_page_cost * 0.1;		/* Heap page fetches */
+
+		/*
+		 * Adjust the total cost to account for the improved understanding
+		 * of candidates scanned and per-candidate cost
+		 */
+		costs.indexTotalCost = costs.indexStartupCost +
+			candidates_scanned * cost_per_candidate * mvcc_overhead;
+
+		elog(DEBUG1, "HNSW cost estimate: ef_search=%d, filter_sel=%.3f, "
+			 "limit=%.0f, candidates=%.0f, cost=%.2f",
+			 hnsw_ef_search, filtering_selectivity, limit_tuples,
+			 candidates_scanned, costs.indexTotalCost);
 	}
 	else
 		ratio = 1;
